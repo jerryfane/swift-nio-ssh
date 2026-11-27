@@ -42,6 +42,12 @@ public struct SSHClientConfiguration {
     /// If not set, host certificate validation will accept any hostname.
     public var hostname: String?
 
+    /// The server host key algorithms this client offers, in order of preference (for example
+    /// `["ecdsa-sha2-nistp256"]`). `nil` offers every algorithm NIOSSH supports. Names NIOSSH
+    /// can't verify are left out, so a list with none of them fails the key exchange rather than
+    /// falling back to the default. Use it to be shown the one host key a pin was made from.
+    public var serverHostKeyAlgorithms: [String]?
+
     public init(userAuthDelegate: NIOSSHClientUserAuthenticationDelegate,
                 serverAuthDelegate: NIOSSHClientServerAuthenticationDelegate,
                 globalRequestDelegate: GlobalRequestDelegate? = nil)

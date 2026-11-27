@@ -435,6 +435,8 @@ class BackToBackEmbeddedChannel {
             clientConfiguration.keyExchangeAlgorithms = keyExchangeAlgorithms
             serverConfiguration.keyExchangeAlgorithms = keyExchangeAlgorithms
         }
+
+        clientConfiguration.serverHostKeyAlgorithms = harness.clientServerHostKeyAlgorithms
         
         let clientHandler = NIOSSHHandler(role: .client(clientConfiguration),
                                           allocator: self.client.allocator,
@@ -493,6 +495,8 @@ struct TestHarness {
     var maximumPacketSize: Int?
 
     var serverAuthBanner: SSHServerConfiguration.UserAuthBanner?
+
+    var clientServerHostKeyAlgorithms: [String]?
 }
 
 final class UserEventExpecter: ChannelInboundHandler {
@@ -994,6 +998,46 @@ class EndToEndTests: XCTestCase {
         self.channel.clientSSHHandler?.createChannel(nil, nil)
         XCTAssertNoThrow(try self.channel.interactInMemory())
         XCTAssertEqual(self.channel.activeServerChannels.count, 1)
+    }
+
+    /// A server with both an ed25519 and an ECDSA P-256 host key (as stock OpenSSH has) shows a
+    /// client the key it asks for: ed25519 by default, ECDSA when the client offers only that,
+    /// and nothing when the client offers only an algorithm the server lacks.
+    func testClientServerHostKeyAlgorithmsChooseThePresentedKey() throws {
+        final class RecordingDelegate: NIOSSHClientServerAuthenticationDelegate {
+            var presented: [NIOSSHPublicKey] = []
+
+            func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
+                self.presented.append(hostKey)
+                validationCompletePromise.succeed(())
+            }
+        }
+
+        let ed25519 = NIOSSHPrivateKey(ed25519Key: .init())
+        let p256 = NIOSSHPrivateKey(p256Key: .init())
+
+        func presentedKey(offering algorithms: [String]?) throws -> NIOSSHPublicKey? {
+            let channel = BackToBackEmbeddedChannel()
+            defer { try? channel.finish() }
+            let delegate = RecordingDelegate()
+            var harness = TestHarness()
+            harness.serverHostKeys = [ed25519, p256]
+            harness.clientServerAuthDelegate = delegate
+            harness.clientServerHostKeyAlgorithms = algorithms
+            try channel.configureWithHarness(harness)
+            try channel.activate()
+            try channel.interactInMemory()
+            XCTAssertLessThanOrEqual(delegate.presented.count, 1)
+            return delegate.presented.first
+        }
+
+        XCTAssertEqual(try presentedKey(offering: nil), ed25519.publicKey)
+        XCTAssertEqual(try presentedKey(offering: ["ecdsa-sha2-nistp256"]), p256.publicKey)
+        // An algorithm NIOSSH can't verify is left out rather than offered.
+        XCTAssertEqual(try presentedKey(offering: ["ssh-rsa", "ecdsa-sha2-nistp256"]), p256.publicKey)
+        XCTAssertThrowsError(try presentedKey(offering: ["ecdsa-sha2-nistp384"])) { error in
+            XCTAssertEqual((error as? NIOSSHError)?.type, .keyExchangeNegotiationFailure)
+        }
     }
 
     func testDelayedHostKeyValidation() throws {

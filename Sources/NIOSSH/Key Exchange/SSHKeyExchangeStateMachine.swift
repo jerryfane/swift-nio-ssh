@@ -502,17 +502,22 @@ struct SSHKeyExchangeStateMachine {
 
     private func expectingIncorrectGuess(_ kexMessage: SSHMessage.KeyExchangeMessage) -> Bool {
         // A guess is wrong if the key exchange algorithm and/or the host key algorithm differ from our preference.
+        // Our host key preference is the list we offer, so a client restricted by
+        // `SSHClientConfiguration.serverHostKeyAlgorithms` compares its own first choice.
         kexMessage.firstKexPacketFollows && (
             kexMessage.keyExchangeAlgorithms.first != self.role.keyExchangeAlgorithmNames.first ||
                 kexMessage.serverHostKeyAlgorithms.first != self.supportedHostKeyAlgorithms.first
         )
     }
 
-    // The host key algorithms supported by this peer, in order of preference.
+    // The host key algorithms offered by this peer, in order of preference: for a client, the
+    // configuration's `serverHostKeyAlgorithms` (the ones NIOSSH supports), or all of them.
     private var supportedHostKeyAlgorithms: [Substring] {
         switch self.role {
-        case .client:
-            return Self.supportedServerHostKeyAlgorithms
+        case .client(let configuration):
+            let supported = Self.supportedServerHostKeyAlgorithms
+            guard let wanted = configuration.serverHostKeyAlgorithms else { return supported }
+            return wanted.map { Substring($0) }.filter { supported.contains($0) }
         case .server(let configuration):
             return configuration.hostKeys.flatMap { $0.hostKeyAlgorithms }
         }
